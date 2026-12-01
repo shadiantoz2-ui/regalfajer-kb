@@ -510,6 +510,182 @@ export async function recordStudentPastDates(
   }
 }
 
+export type ExcelImportEntryInput = {
+  fullName: string;
+  dates: string[];
+};
+
+export type ExcelImportResult = {
+  studentsCreated: number;
+  studentsMatched: number;
+  attendanceRecorded: number;
+  attendanceSkipped: number;
+};
+
+export async function importAttendanceFromExcel(
+  rawEntries: readonly ExcelImportEntryInput[],
+  actor: StaffSessionUser,
+): Promise<ExcelImportResult> {
+  await ensureInitialDataSeeded();
+
+  const dedupedByNorm = new Map<string, { fullName: string; dates: Set<string> }>();
+  for (const item of rawEntries.slice(0, 5000)) {
+    const { valid, full_name, normalized_name } = validateStudentDisplayName(item.fullName ?? "");
+    if (!valid) continue;
+
+    let entry = dedupedByNorm.get(normalized_name);
+    if (!entry) {
+      entry = { fullName: full_name, dates: new Set<string>() };
+      dedupedByNorm.set(normalized_name, entry);
+    }
+
+    if (Array.isArray(item.dates)) {
+      for (const d of item.dates) {
+        const cleanDate = typeof d === "string" ? d.trim() : "";
+        if (STAFF_LIMITS.DATE_PATTERN.test(cleanDate)) {
+          entry.dates.add(cleanDate);
+        }
+      }
+    }
+  }
+
+  if (dedupedByNorm.size === 0) {
+    return {
+      studentsCreated: 0,
+      studentsMatched: 0,
+      attendanceRecorded: 0,
+      attendanceSkipped: 0,
+    };
+  }
+
+  try {
+    const db = getDb();
+    const normKeys = Array.from(dedupedByNorm.keys());
+    const nowIso = new Date().toISOString();
+
+    const result = await db.transaction(async (tx) => {
+      const existingStudents = new Map<string, { id: string; fullName: string }>();
+      for (let i = 0; i < normKeys.length; i += 400) {
+        const chunk = normKeys.slice(i, i + 400);
+        const rows = await tx
+          .select({
+            id: students.id,
+            fullName: students.fullName,
+            normalizedName: students.normalizedName,
+          })
+          .from(students)
+          .where(inArray(students.normalizedName, chunk));
+        for (const r of rows) {
+          existingStudents.set(r.normalizedName, { id: r.id, fullName: r.fullName });
+        }
+      }
+
+      const toCreateStudents: Array<typeof students.$inferInsert> = [];
+      let studentsMatched = 0;
+
+      for (const [norm, entry] of dedupedByNorm.entries()) {
+        if (existingStudents.has(norm)) {
+          studentsMatched += 1;
+          continue;
+        }
+        const id = randomUUID();
+        toCreateStudents.push({
+          id,
+          fullName: entry.fullName,
+          normalizedName: norm,
+          createdById: actor.id,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+
+      let studentsCreated = 0;
+      if (toCreateStudents.length > 0) {
+        for (let i = 0; i < toCreateStudents.length; i += 200) {
+          const chunk = toCreateStudents.slice(i, i + 200);
+          const inserted = await tx
+            .insert(students)
+            .values(chunk)
+            .onConflictDoNothing({ target: students.normalizedName })
+            .returning({
+              id: students.id,
+              fullName: students.fullName,
+              normalizedName: students.normalizedName,
+            });
+          studentsCreated += inserted.length;
+          for (const r of inserted) {
+            existingStudents.set(r.normalizedName, { id: r.id, fullName: r.fullName });
+          }
+        }
+
+        // Re-fetch any conflicted records so every student has an authoritative ID
+        const unresolvedNorms = normKeys.filter((k) => !existingStudents.has(k));
+        for (let i = 0; i < unresolvedNorms.length; i += 400) {
+          const chunk = unresolvedNorms.slice(i, i + 400);
+          const rows = await tx
+            .select({
+              id: students.id,
+              fullName: students.fullName,
+              normalizedName: students.normalizedName,
+            })
+            .from(students)
+            .where(inArray(students.normalizedName, chunk));
+          for (const r of rows) {
+            existingStudents.set(r.normalizedName, { id: r.id, fullName: r.fullName });
+          }
+        }
+      }
+
+      const attendanceValues: Array<typeof attendance.$inferInsert> = [];
+      for (const [norm, entry] of dedupedByNorm.entries()) {
+        const studentRow = existingStudents.get(norm);
+        if (!studentRow) continue;
+        for (const attendedOn of entry.dates) {
+          attendanceValues.push({
+            id: `${attendedOn}_${studentRow.id}`,
+            studentId: studentRow.id,
+            studentName: studentRow.fullName,
+            attendedOn,
+            recordedById: actor.id,
+            recordedByName: actor.name,
+            recordedByUsername: actor.username,
+            createdAt: nowIso,
+          });
+        }
+      }
+
+      let attendanceRecorded = 0;
+      if (attendanceValues.length > 0) {
+        for (let i = 0; i < attendanceValues.length; i += 300) {
+          const chunk = attendanceValues.slice(i, i + 300);
+          const inserted = await tx
+            .insert(attendance)
+            .values(chunk)
+            .onConflictDoNothing({ target: [attendance.studentId, attendance.attendedOn] })
+            .returning({ id: attendance.id });
+          attendanceRecorded += inserted.length;
+        }
+      }
+
+      const attendanceSkipped = attendanceValues.length - attendanceRecorded;
+      return {
+        studentsCreated,
+        studentsMatched,
+        attendanceRecorded,
+        attendanceSkipped,
+      };
+    });
+
+    if (result.studentsCreated > 0 || result.attendanceRecorded > 0) {
+      invalidateLeaderboardCaches();
+    }
+    return result;
+  } catch (error) {
+    console.error("Failed to import Excel attendance:", error);
+    throw new Error("تعذّر استيراد بيانات ملف الإكسل", { cause: error });
+  }
+}
+
 export async function deleteAttendance(id: string): Promise<boolean> {
   await ensureInitialDataSeeded();
   try {

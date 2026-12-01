@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { CalendarClock, LogIn, LogOut, MessageCircleQuestion, Mic, ShieldCheck, Trophy, UserPlus, Users } from "lucide-react";
 import { AlGhufranLogo } from "@/components/AlGhufranLogo";
+import { PWAInstallButton } from "@/components/PWAInstallButton";
 import { logoutSession } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
@@ -46,21 +47,23 @@ export function AppShell({
     <div className={cn("relative min-h-dvh overflow-x-hidden pb-12", nav.length > 1 && "pb-28 md:pb-12")}>
       <div aria-hidden className="stars pointer-events-none fixed inset-0 opacity-80" />
 
-      <div className="relative mx-auto flex max-w-3xl items-center justify-between px-4 pt-4 text-sm">
+      <div className="relative mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 pt-4 text-sm">
         {role ? (
           <>
-            <span className="truncate text-muted-foreground">
+            <span className="min-w-0 truncate text-muted-foreground">
               {role === "admin" ? "المدير" : "المعلم"}
               {userName ? ` · ${userName}` : ""}
             </span>
-            <div className="flex items-center gap-1">
-              <Link to="/" className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-muted-foreground hover:text-primary">
-                <Trophy className="size-4" /> النتائج
+            <div className="flex shrink-0 items-center gap-1">
+              <PWAInstallButton compact />
+              <Link to="/" className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-muted-foreground hover:text-primary sm:px-3">
+                <Trophy className="size-4" />
+                <span className="hidden sm:inline">النتائج</span>
               </Link>
               <button
                 type="button"
                 onClick={signOut}
-                className="flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-muted-foreground hover:text-destructive"
+                className="flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1.5 text-muted-foreground hover:text-destructive sm:px-3"
               >
                 <LogOut className="size-4" /> خروج
               </button>
@@ -68,8 +71,8 @@ export function AppShell({
           </>
         ) : (
           <>
-            <span />
-            <Link to="/checkin" className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-muted-foreground hover:text-primary">
+            <PWAInstallButton />
+            <Link to="/checkin" className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-muted-foreground hover:text-primary whitespace-nowrap shrink-0">
               <LogIn className="size-4" /> دخول الإدارة
             </Link>
           </>

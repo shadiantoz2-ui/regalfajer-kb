@@ -315,3 +315,31 @@ export async function recordStudentPastDates(
   void qc.invalidateQueries({ queryKey: ["public-results"] });
   return res;
 }
+
+export async function importAttendanceExcelApi(
+  qc: QueryClient,
+  entries: ReadonlyArray<{ fullName: string; dates: string[] }>,
+): Promise<{
+  studentsCreated: number;
+  studentsMatched: number;
+  attendanceRecorded: number;
+  attendanceSkipped: number;
+}> {
+  const res = await apiJson<{
+    studentsCreated: number;
+    studentsMatched: number;
+    attendanceRecorded: number;
+    attendanceSkipped: number;
+  }>("/api/attendance", {
+    method: "POST",
+    body: JSON.stringify({ mode: "import_excel", entries }),
+  });
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: ["students"] }),
+    qc.invalidateQueries({ queryKey: ["attendance"] }),
+    qc.invalidateQueries({ queryKey: ["student-attendance"] }),
+    qc.invalidateQueries({ queryKey: ["my-day-recordings"] }),
+    qc.invalidateQueries({ queryKey: ["public-results"] }),
+  ]);
+  return res;
+}

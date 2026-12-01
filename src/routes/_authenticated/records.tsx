@@ -1,9 +1,10 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Suspense, useEffect, useState } from "react";
-import { CalendarDays, Download, FileSpreadsheet, History, Loader2, Trash2, UserCheck } from "lucide-react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { CalendarDays, Download, FileSpreadsheet, History, Loader2, Search, Trash2, UserCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { ExcelAttendanceUploadCard } from "@/components/ExcelAttendanceUploadCard";
 import { VoiceNamePicker } from "@/components/VoiceNamePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +17,7 @@ import {
   recordAttendance,
   studentsQuery,
 } from "@/lib/data";
-import { formatDateLong, localDateKey } from "@/lib/arabic";
+import { formatDateLong, localDateKey, normalizeName } from "@/lib/arabic";
 import { formatAttendanceRecorderLabel } from "@/lib/firebase/domain";
 
 export const Route = createFileRoute("/_authenticated/records")({
@@ -118,6 +119,8 @@ function RecordsPage() {
         </Button>
       </section>
 
+      <ExcelAttendanceUploadCard existingStudents={students} />
+
       <section className="mt-6">
         <div className="mb-4 rounded-[2rem] p-6 surface">
           <h2 className="font-display flex items-center gap-2 text-2xl">
@@ -167,28 +170,63 @@ function DayList({ date }: { date: string }) {
   const { data } = useSuspenseQuery(dayAttendanceQuery(date));
   const qc = useQueryClient();
   const [revealedId, setRevealedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     setRevealedId(null);
   }, [date]);
 
+  const normalizedQuery = normalizeName(searchQuery);
+  const filteredRows = useMemo(() => {
+    if (!normalizedQuery) return data;
+    return data.filter((r) => normalizeName(r.full_name).includes(normalizedQuery));
+  }, [data, normalizedQuery]);
+
   return (
     <div className="mt-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <p className="text-primary">{formatDateLong(date)}</p>
-        <span className="rounded-full bg-gradient-gold px-3 py-0.5 font-bold text-primary-foreground">{data.length}</span>
+        <span className="rounded-full bg-gradient-gold px-3 py-0.5 font-bold text-primary-foreground tabular-nums">
+          {normalizedQuery ? `${filteredRows.length} / ${data.length}` : data.length}
+        </span>
       </div>
+
+      <div className="relative mt-3">
+        <Search className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          id="day-student-search"
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="ابحث عن طالب في حضور هذا اليوم..."
+          aria-label="بحث عن طالب في حضور هذا اليوم"
+          className="h-11 rounded-xl bg-background/40 pr-9 pl-9"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery("")}
+            aria-label="مسح البحث"
+            className="absolute top-1/2 left-2.5 -translate-y-1/2 cursor-pointer rounded-md p-1 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-4" />
+          </button>
+        )}
+      </div>
+
       {data.length === 0 ? (
         <p className="mt-4 text-center text-muted-foreground">لا يوجد حضور في هذا اليوم</p>
+      ) : filteredRows.length === 0 ? (
+        <p className="mt-4 text-center text-muted-foreground">لا توجد نتائج مطابقة للبحث «{searchQuery.trim()}»</p>
       ) : (
         <ul className="mt-3 divide-y divide-border">
-          {data.map((r, i) => {
+          {filteredRows.map((r, i) => {
             const isRevealed = revealedId === r.id;
             const recorderName = formatAttendanceRecorderLabel(r.recorded_by_name);
             return (
               <li key={r.id} className="py-2.5">
                 <div className="flex items-center gap-2 sm:gap-3">
-                  <span className="w-7 shrink-0 text-center text-sm text-muted-foreground">{i + 1}</span>
+                  <span className="w-7 shrink-0 text-center text-sm text-muted-foreground tabular-nums">{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate">{r.full_name}</span>
                   <Button
                     type="button"

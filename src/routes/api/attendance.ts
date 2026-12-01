@@ -4,6 +4,7 @@ import { resolveSession, verifySameOriginMutation } from "@/lib/server/auth.serv
 import {
   deleteAttendance,
   getTeacherEntryEnabled,
+  importAttendanceFromExcel,
   listAllAttendance,
   listDayAttendance,
   listStudentAttendance,
@@ -81,6 +82,32 @@ export const Route = createFileRoute("/api/attendance")({
             if (!studentId) return jsonError(400, "معرّف الطالب مطلوب");
 
             const result = await recordStudentPastDates(studentId, rawDates, maxDate, session);
+            return Response.json(result);
+          }
+
+          if (mode === "import_excel") {
+            if (session.role !== "admin") {
+              return jsonError(403, "استيراد ملفات الإكسل متاح للمدير فقط");
+            }
+            const rawEntries = Array.isArray(body["entries"]) ? body["entries"] : [];
+            const sanitized = rawEntries
+              .filter(
+                (item): item is { fullName: string; dates: string[] } =>
+                  Boolean(item) &&
+                  typeof item === "object" &&
+                  typeof (item as { fullName?: unknown }).fullName === "string" &&
+                  Array.isArray((item as { dates?: unknown }).dates),
+              )
+              .map((item) => ({
+                fullName: item.fullName,
+                dates: item.dates.filter((d): d is string => typeof d === "string"),
+              }));
+
+            if (sanitized.length === 0) {
+              return jsonError(400, "لا توجد بيانات صالحة للاستيراد");
+            }
+
+            const result = await importAttendanceFromExcel(sanitized, session);
             return Response.json(result);
           }
 
